@@ -75,7 +75,7 @@ export class View {
     speedSlider.min = "0"
     speedSlider.max = "100"
     speedSlider.value = "10"
-    speedSlider.style.cssText = "width:140px;cursor:pointer"
+    speedSlider.style.cssText = "width:100px;cursor:pointer"
 
     const updateSpeed = () => {
       // Exponential: 0->1, 50->100, 100->25000
@@ -90,12 +90,49 @@ export class View {
 
     const speedValue = document.createElement("span")
     speedValue.textContent = "2x"
-    speedValue.style.minWidth = "50px"
+    speedValue.style.minWidth = "40px"
     speedContainer.appendChild(speedValue)
 
     btnContainer.appendChild(speedContainer)
 
     updateSpeed()  // Initialize from slider value
+
+    // Size slider (display magnifier)
+    const sizeContainer = document.createElement("div")
+    sizeContainer.style.cssText = "display:flex;align-items:center;gap:4px;color:#fff;font:12px monospace"
+
+    const sizeLabel = document.createElement("span")
+    sizeLabel.textContent = "size:"
+    sizeContainer.appendChild(sizeLabel)
+
+    const sizeSlider = document.createElement("input")
+    sizeSlider.type = "range"
+    sizeSlider.min = "0"
+    sizeSlider.max = "100"
+    sizeSlider.value = "50"
+    sizeSlider.style.cssText = "width:80px;cursor:pointer"
+
+    this.displayMagnifier = 2000  // Default
+
+    const updateSize = () => {
+      // Exponential: 0->100, 50->2000, 100->50000
+      this.displayMagnifier = Math.round(100 * Math.pow(10, sizeSlider.value / 33.3))
+      const label = this.displayMagnifier >= 1000
+        ? (this.displayMagnifier / 1000).toFixed(this.displayMagnifier >= 10000 ? 0 : 1) + "k"
+        : this.displayMagnifier
+      sizeValue.textContent = label + "×"
+    }
+    sizeSlider.addEventListener("input", updateSize)
+    sizeContainer.appendChild(sizeSlider)
+
+    const sizeValue = document.createElement("span")
+    sizeValue.textContent = "2k×"
+    sizeValue.style.minWidth = "40px"
+    sizeContainer.appendChild(sizeValue)
+
+    btnContainer.appendChild(sizeContainer)
+
+    updateSize()  // Initialize from slider value
 
     const fsBtn = document.createElement("button")
     fsBtn.textContent = "fullscreen"
@@ -323,13 +360,28 @@ export class View {
     const rock = this.selected
     const dist = Math.sqrt(rock.x * rock.x + rock.y * rock.y)
     const speed = Math.sqrt(rock.vx * rock.vx + rock.vy * rock.vy)
-    const earthMass = this.world.formatEarthMass(rock.mass / this.world.earthMass)
+    const totalMass = rock.mass + rock.gasMass
+    const earthMass = this.world.formatEarthMass(totalMass / this.world.earthMass)
+    const gasPercent = (rock.gasFraction * 100).toFixed(1)
 
-    this.panelStats.textContent = [
+    const lines = [
       `Mass: ${earthMass}`,
+      `Gas: ${gasPercent}%`,
       `Distance: ${dist.toFixed(0)}M km`,
       `Speed: ${speed.toFixed(1)} km/s`,
-    ].join("\n")
+    ]
+
+    // Show minimum mass for gas capture at this distance
+    const minCaptureMass = this.world.getMinGasCaptureMass(dist)
+    const minCaptureEarth = this.world.formatEarthMass(minCaptureMass / this.world.earthMass)
+    const captureRate = this.world.getGasCaptureRate(rock, dist)
+    if (captureRate > 0) {
+      lines.push(`Capture: ${(captureRate * 100).toFixed(2)}%/step`)
+    } else {
+      lines.push(`Need ${minCaptureEarth} to capture`)
+    }
+
+    this.panelStats.textContent = lines.join("\n")
   }
 
   drawSplash() {
@@ -505,8 +557,44 @@ export class View {
 
     // Draw rocks (overview mode shows only top 25 with exaggerated sizes)
     if (this.overviewMode) {
+      // Draw gas grid first (behind everything)
+      const gridSize = this.world.gridSize
+      const halfGrid = this.world.gridWidth / 2
+
+      // Find max gas for scaling
+      let maxGas = 0
+      for (let i = 0; i < this.world.gasGrid.length; i++) {
+        if (this.world.gasGrid[i] > maxGas) maxGas = this.world.gasGrid[i]
+      }
+
+      if (maxGas > 0) {
+        for (let cy = 0; cy < this.world.gridWidth; cy++) {
+          for (let cx = 0; cx < this.world.gridWidth; cx++) {
+            const gas = this.world.gasGrid[cy * this.world.gridWidth + cx]
+            if (gas < maxGas * 0.01) continue  // Skip nearly empty cells
+
+            // Cell world coordinates
+            const worldX = (cx - halfGrid) * gridSize
+            const worldY = (cy - halfGrid) * gridSize
+
+            // Screen coordinates
+            const sx = this.toScreenX(worldX)
+            const sy = this.toScreenY(worldY)
+            const cellScreenSize = gridSize * this.scale
+
+            // Skip if off screen
+            if (sx + cellScreenSize < 0 || sx > w || sy + cellScreenSize < 0 || sy > h) continue
+
+            // Color based on gas density - cyan/blue with alpha
+            const intensity = Math.sqrt(gas / maxGas)  // sqrt for better visibility
+            ctx.fillStyle = `hsla(200, 80%, 50%, ${intensity * 0.4})`
+            ctx.fillRect(sx, sy, cellScreenSize, cellScreenSize)
+          }
+        }
+      }
+
       const topRocks = this.world.getTopRocks(25)
-      const maxMass = topRocks[0]?.mass || 1
+      const maxMass = topRocks[0]?.totalMass || 1
 
       // Draw trails first (behind planets)
       for (const rock of topRocks) {
@@ -528,13 +616,30 @@ export class View {
       }
 
       // Draw planets
+      // In overview mode, use fixed visual scaling based on mass ratio (not realistic radii)
       for (const rock of topRocks) {
         const sx = this.toScreenX(rock.x)
         const sy = this.toScreenY(rock.y)
-        // Scale radius: largest = 6px diameter (3px radius), others proportional to cube root of mass ratio
-        const sr = 3 * Math.cbrt(rock.mass / maxMass)
+        // Scale radius: largest = 6px diameter (3px radius), others proportional to cube root of total mass ratio
+        const sr = 3 * Math.cbrt(rock.totalMass / maxMass)
+        const gasFrac = rock.gasFraction
 
-        ctx.fillStyle = `hsl(${rock.hue}, 70%, 60%)`
+        // Gas giants get a glow effect
+        if (gasFrac > 0.1) {
+          const glowRadius = sr * (1.5 + gasFrac)
+          const gradient = ctx.createRadialGradient(sx, sy, sr * 0.5, sx, sy, glowRadius)
+          gradient.addColorStop(0, `hsla(200, 80%, 60%, ${0.4 * gasFrac})`)
+          gradient.addColorStop(1, `hsla(200, 80%, 60%, 0)`)
+          ctx.fillStyle = gradient
+          ctx.beginPath()
+          ctx.arc(sx, sy, glowRadius, 0, Math.PI * 2)
+          ctx.fill()
+        }
+
+        // Blend color toward cyan for gas giants
+        const effectiveHue = rock.hue * (1 - gasFrac * 0.5) + 200 * gasFrac * 0.5
+
+        ctx.fillStyle = `hsl(${effectiveHue}, 70%, 60%)`
         ctx.beginPath()
         ctx.arc(sx, sy, Math.max(2, sr), 0, Math.PI * 2)
         ctx.fill()
@@ -545,12 +650,14 @@ export class View {
         ctx.stroke()
       }
     } else {
+      // Display magnifier: realistic radii are tiny (~0.001 units for initial rocks)
+      // Controlled by size slider
       for (const rock of this.world.rocks) {
         if (rock.removed) continue
 
         const sx = this.toScreenX(rock.x)
         const sy = this.toScreenY(rock.y)
-        const rawRadius = rock.radius * this.scale
+        const rawRadius = rock.radius * this.scale * this.displayMagnifier
 
         // Skip if off screen
         if (sx + rawRadius < 0 || sx - rawRadius > w || sy + rawRadius < 0 || sy - rawRadius > h) continue
@@ -560,8 +667,25 @@ export class View {
         const alpha = Math.min(1, rawRadius)
         const sr = Math.max(1, rawRadius)
 
-        // Rock color based on hue with alpha for small rocks
-        ctx.fillStyle = `hsla(${rock.hue}, 60%, 50%, ${alpha})`
+        // Gas giants get a glow effect and shifted color toward cyan/blue
+        const gasFrac = rock.gasFraction
+        if (gasFrac > 0.1 && sr > 2) {
+          // Draw glow for gas giants
+          const glowRadius = sr * (1 + gasFrac)
+          const gradient = ctx.createRadialGradient(sx, sy, sr * 0.5, sx, sy, glowRadius)
+          gradient.addColorStop(0, `hsla(200, 80%, 60%, ${0.3 * gasFrac})`)
+          gradient.addColorStop(1, `hsla(200, 80%, 60%, 0)`)
+          ctx.fillStyle = gradient
+          ctx.beginPath()
+          ctx.arc(sx, sy, glowRadius, 0, Math.PI * 2)
+          ctx.fill()
+        }
+
+        // Rock color - blend toward cyan (180) for gas giants
+        const effectiveHue = rock.hue * (1 - gasFrac * 0.5) + 200 * gasFrac * 0.5
+        const saturation = 60 + gasFrac * 20  // More saturated for gas giants
+
+        ctx.fillStyle = `hsla(${effectiveHue}, ${saturation}%, 50%, ${alpha})`
         ctx.beginPath()
         ctx.arc(sx, sy, sr, 0, Math.PI * 2)
         ctx.fill()
@@ -580,7 +704,15 @@ export class View {
     ctx.fillStyle = "rgba(255,255,255,0.8)"
     ctx.font = "14px monospace"
 
-    const hud = `rocks: ${stats.rocks}  largest: ${stats.largestMass} @ ${stats.largestDist}M km  years: ${stats.years}  fps: ${this.fps}`
+    // Gas stats
+    const freeGasEarth = this.world.formatEarthMass(stats.remainingGas / this.world.earthMass)
+    const capturedGasEarth = this.world.formatEarthMass(stats.totalGasMass / this.world.earthMass)
+
+    // Total mass in Earth masses
+    const totalMassEarth = this.world.formatEarthMass(stats.totalMass / this.world.earthMass)
+    const runtime = this.world.formatRuntime()
+
+    const hud = `rocks: ${stats.rocks}  mass: ${totalMassEarth}  largest: ${stats.largestMass} @ ${stats.largestDist}M km  free gas: ${freeGasEarth}  captured: ${capturedGasEarth}  years: ${stats.years}  ${runtime}  fps: ${this.fps}`
     ctx.fillText(hud, 8, h - 10)
 
     if (this.paused) {
@@ -613,6 +745,7 @@ export class View {
         this.world.grid[i].length = 0
       }
       this.world.initializeRocks(this.selectedRockCount)
+      this.world.initializeGas()  // Reinitialize gas cloud
       this.settlingSteps = 0  // Start settling period
     }
 
@@ -641,9 +774,10 @@ export class View {
       this.fpsTime = t
     }
 
-    if (!this.paused) {
+    if (!this.paused && !this.showSplash) {
       // Use slower timestep during settling period (first 500 steps)
-      const dt = this.settlingSteps < 500 ? 1 / 1200 : 1 / 120  // 1/10 speed during settling
+      // Base timestep 1/240 so rocks move ~750k km/step at Earth orbit (within 500k km collision dist)
+      const dt = this.settlingSteps < 500 ? 1 / 2400 : 1 / 240  // 1/10 speed during settling
 
       // Multiple physics steps per frame (controlled by speed slider)
       for (let i = 0; i < this.stepsPerFrame; i++) {

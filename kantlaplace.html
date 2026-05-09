@@ -1,0 +1,60 @@
+<script type="text/markdown" id="info">
+name: Kant-Laplace
+description: >
+  A simulation of the Kant-Laplace nebular hypothesis showing how planets form from a disk of rocks orbiting a sun. Watch 10,000 rocks collide and merge into larger bodies over time.
+type: alife
+github: kantlaplace
+</script>
+
+<p>
+  The Kant-Laplace nebular hypothesis proposes that the solar system formed from a rotating cloud of gas and dust.
+  As the cloud collapsed under gravity, it flattened into a disk with the Sun forming at the center.
+  <a href="#" id="more-link">[more]</a>
+</p>
+<div id="more-info" hidden>
+  <p>
+    Within this disk, small particles collided and stuck together, gradually building up into larger bodies
+    called planetesimals. These continued to collide and merge, eventually forming the planets we see today.
+  </p>
+  <p>
+    This simulation shows 10,000 rocks orbiting a central sun. They start in roughly circular orbits but
+    will collide and merge over time, forming larger and larger bodies. Watch as structure emerges from chaos!
+  </p>
+  <p>
+    The colors indicate initial distance from the sun - orange/red rocks started closer (hotter region),
+    blue rocks started further out (cooler region).
+  </p>
+</div>
+<p>
+  <strong>Controls:</strong>
+  Drag to pan • Scroll to zoom • Click rock to inspect • Space to pause • R to reset view • Hold Shift for overview
+</p>
+
+<canvas id="canvas"></canvas>
+
+<script type="module">
+  import { World } from "{{ static }}world.js"
+  import { View } from "{{ static }}view.js"
+
+  document.getElementById("more-link").addEventListener("click", e => {
+    e.preventDefault()
+    const info = document.getElementById("more-info")
+    info.hidden = !info.hidden
+    e.target.textContent = info.hidden ? "[more]" : "[less]"
+  })
+
+  const canvas = document.getElementById("canvas")
+  const world = new World({
+    numRocks: 10000,
+    sunMass: 100000,
+    sunRadius: 50,
+    minDist: 100,
+    maxDist: 1800,
+    G: 50
+  })
+
+  const logoUrl = "{{ static }}logo.png"
+  const view = new View(canvas, world, { initialZoom: 0.3, logoUrl })
+
+  view.start()
+</script>
