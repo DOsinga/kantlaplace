@@ -2,7 +2,7 @@
 
 An interactive simulation of planetary formation based on the Kant-Laplace nebular hypothesis. Watch thousands of rocks orbit a sun, collide, and merge to form planets over millions of years.
 
-![Kant-Laplace Simulation](https://douwe.com/static/screenshots/kantlaplace.gif)
+![Kant-Laplace Simulation](kantlaplace.gif)
 
 ## Demo
 
