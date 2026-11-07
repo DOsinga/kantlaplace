@@ -8,6 +8,12 @@ An interactive simulation of planetary formation based on the Kant-Laplace nebul
 
 **[Try it live at douwe.com/projects/kantlaplace](https://douwe.com/projects/kantlaplace)**
 
+Run it locally with:
+
+```bash
+uvx douwe kantlaplace
+```
+
 ## Features
 
 - **Newtonian physics**: Realistic orbital mechanics with gravity from both the sun and rock-to-rock interactions
